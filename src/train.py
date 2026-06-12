@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 import torch
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader
 
 from data_utils import (
     ACTION_KEY,
@@ -65,6 +65,8 @@ def parse_args():
     ap.add_argument("--image-size", type=int, default=224)
     # --- data / eval / logging ---
     ap.add_argument("--n-val-episodes", type=int, default=200, help="held-out episodes per scene")
+    ap.add_argument("--limit-episodes", type=int, default=0,
+                    help="debug: cap the number of train/val episodes per scene (0 = no cap)")
     ap.add_argument("--val-freq", type=int, default=2500)
     ap.add_argument("--val-batches", type=int, default=40)
     ap.add_argument("--save-freq", type=int, default=10_000)
@@ -128,7 +130,14 @@ def to_device(batch, device, non_blocking=True):
 
 @torch.no_grad()
 def run_validation(policy, loader, device, max_batches, amp_dtype):
-    policy.eval()
+    # ACT's VAE encoder only runs in train mode, so the full training objective
+    # (L1 + KL) is only computable with the module in train mode. Keep train
+    # mode but disable the stochastic/stateful parts for a deterministic
+    # validation loss (the ResNet BatchNorms are frozen in lerobot's ACT anyway).
+    policy.train()
+    for m in policy.modules():
+        if isinstance(m, (torch.nn.Dropout, torch.nn.modules.batchnorm._BatchNorm)):
+            m.eval()
     sums, n = {}, 0
     for i, batch in enumerate(loader):
         if i >= max_batches:
@@ -162,6 +171,9 @@ def main():
     splits = [train_val_episode_split(r, args.n_val_episodes) for r in train_roots]
     train_eps = [tr for tr, _ in splits]
     val_eps = [va for _, va in splits]
+    if args.limit_episodes:
+        train_eps = [e[: args.limit_episodes] for e in train_eps]
+        val_eps = [e[: args.limit_episodes] for e in val_eps]
 
     print(f"[data] train scenes={args.scenes} episodes={sum(len(e) for e in train_eps)}")
     stats = make_policy_stats(train_roots, train_eps)
@@ -295,7 +307,7 @@ def main():
                 save_checkpoint("best", step)
             t0 = time.time()
 
-        if step % args.save_freq == 0 or step == args.steps:
+        if step % args.save_freq == 0 and step != args.steps:
             save_checkpoint("last", step)
             t0 = time.time()
 

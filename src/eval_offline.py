@@ -68,12 +68,14 @@ def resize(img: torch.Tensor, size: int) -> torch.Tensor:
 
 
 @torch.no_grad()
-def predict_episode_chunks(policy, ds, ep_idx_in_ds, args) -> tuple[np.ndarray, np.ndarray]:
+def predict_episode_chunks(policy, ds, episode_index, args) -> tuple[np.ndarray, np.ndarray]:
     """Predict an action chunk at *every* frame of one episode.
 
+    `episode_index` is the original episode index (the rebuilt
+    episode_data_index from data_utils is addressed by original index).
     Returns (pred_chunks: (T, K, 7), gt_actions: (T, 7))."""
-    from_idx = ds.episode_data_index["from"][ep_idx_in_ds].item()
-    to_idx = ds.episode_data_index["to"][ep_idx_in_ds].item()
+    from_idx = ds.episode_data_index["from"][episode_index].item()
+    to_idx = ds.episode_data_index["to"][episode_index].item()
     frames = [ds[i] for i in range(from_idx, to_idx)]
     gt = torch.stack([f["actions"][0] for f in frames]).numpy()  # first delta == a_t
 
@@ -98,13 +100,14 @@ def temporal_ensemble(pred_chunks: np.ndarray, coeff: float) -> np.ndarray:
 
     pred_chunks[t, k] is the action predicted *at* frame t *for* frame t+k.
     The ensembled action for frame t averages pred_chunks[t-k, k] over all
-    k with weights w_k = exp(-coeff * k) (older predictions exponentially
-    down-weighted, matching the LeRobot/ACT implementation)."""
+    valid k with weights w_i = exp(-coeff * i) where i orders predictions from
+    oldest (i=0, highest weight for coeff>0) to newest, matching
+    lerobot's ACTTemporalEnsembler / Algorithm 2 of the ACT paper."""
     T, K, D = pred_chunks.shape
     out = np.zeros((T, D))
     for t in range(T):
-        ks = np.arange(0, min(t + 1, K))
-        w = np.exp(-coeff * ks)
+        ks = np.arange(0, min(t + 1, K))  # k: how many steps ago the chunk was predicted
+        w = np.exp(-coeff * (ks.max() - ks))  # oldest (largest k) -> i=0 -> weight 1
         w /= w.sum()
         out[t] = (w[:, None] * pred_chunks[t - ks, ks]).sum(0)
     return out
@@ -121,8 +124,8 @@ def evaluate_scene(policy, root: Path, episodes: list[int], args) -> dict:
     ens_l1 = []
     grip_correct, grip_total = 0, 0
 
-    for i in range(len(episodes)):
-        pred, gt = predict_episode_chunks(policy, ds, i, args)  # (T,K,7), (T,7)
+    for ep in episodes:
+        pred, gt = predict_episode_chunks(policy, ds, ep, args)  # (T,K,7), (T,7)
         T = gt.shape[0]
         # 1) closed-loop proxy: first action of each chunk
         err_first = np.abs(pred[:, 0] - gt)  # (T,7)

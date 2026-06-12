@@ -146,15 +146,44 @@ class CalvinACTAdapter(Dataset):
 
 
 def build_lerobot_dataset(root: Path, episodes: list[int] | None, chunk_size: int, fps: int = 10):
+    import datasets
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    from lerobot.datasets.utils import hf_transform_to_torch
 
     root = Path(root)
-    return LeRobotDataset(
+    ds = LeRobotDataset(
         repo_id=f"calvin/{root.name}",
         root=root,
         episodes=episodes,
         delta_timestamps=make_delta_timestamps(chunk_size, fps),
     )
+    # The provided parquet files lack the huggingface features metadata, so the
+    # camera columns load as raw {bytes, path} structs. Cast them to Image()
+    # (a metadata-only change, the arrow storage type is identical) and
+    # re-attach lerobot's torch transform.
+    hf = ds.hf_dataset.with_format(None)
+    features = hf.features.copy()
+    for key in IMAGE_KEYS:
+        features[key] = datasets.Image()
+    hf = hf.cast(features)
+    hf.set_transform(hf_transform_to_torch)
+    ds.hf_dataset = hf
+
+    # lerobot 0.3.x bug workaround: with an `episodes` subset, __getitem__ looks
+    # up `episode_data_index` with the *original* episode index stored in the
+    # data, while the index is built positionally over the subset. Rebuild it so
+    # it is addressable by original episode index (entries for unselected
+    # episodes are zero and must never be accessed).
+    if episodes is not None:
+        pos_from, pos_to = ds.episode_data_index["from"], ds.episode_data_index["to"]
+        size = max(episodes) + 1
+        full_from = torch.zeros(size, dtype=torch.long)
+        full_to = torch.zeros(size, dtype=torch.long)
+        for pos, orig in enumerate(episodes):
+            full_from[orig] = pos_from[pos]
+            full_to[orig] = pos_to[pos]
+        ds.episode_data_index = {"from": full_from, "to": full_to}
+    return ds
 
 
 def build_adapted_dataset(

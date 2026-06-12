@@ -6,6 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DATA_ROOT=${1:-/aqi/yishihong/hw3}
+# datasets-library cache on fast local disk (the first run converts the parquet
+# files to arrow once; networked filesystems can also break its file locking)
+export HF_DATASETS_CACHE=${HF_DATASETS_CACHE:-/tmp/hf_datasets_cache}
+# all data is local; never fall back to the HuggingFace Hub
+export HF_HUB_OFFLINE=1
+# avoid writing .pyc files (hangs on some networked filesystems)
+export PYTHONDONTWRITEBYTECODE=1
 
 for run in act_A act_ABC; do
     # zero-shot on the *unseen* scene D

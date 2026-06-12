@@ -45,8 +45,16 @@ $DATA_ROOT/
 
 Each split provides a 200×200 static camera, an 84×84 wrist camera, a 15-D
 proprioceptive state and 7-D relative end-effector actions at 10 fps. No
-conversion step is needed — the training code adapts the feature names and
+parquet conversion is needed — the training code adapts the feature names and
 camera resolutions on the fly (see `src/data_utils.py`).
+
+One small one-time metadata patch is required (the provided
+`episodes_stats.jsonl` files lack the `count` field that lerobot's stats
+aggregation expects; a `.bak` backup is kept):
+
+```bash
+python src/patch_meta.py --data-root $DATA_ROOT
+```
 
 Optional dataset analysis (figures used in the report):
 

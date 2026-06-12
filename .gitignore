@@ -1,3 +1,6 @@
+# personal ops notes (contains the SwanLab API key — must never be committed)
+H100操作指南.md
+
 __pycache__/
 *.pyc
 outputs/
