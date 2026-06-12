@@ -1,0 +1,262 @@
+% Cross-environment generalization of ACT on CALVIN — course report.
+% Self-contained NeurIPS-preprint-like style (no external .sty required).
+% Compile: latexmk -pdf report.tex   (or upload to Overleaf, XeLaTeX/pdfLaTeX both fine)
+\documentclass[11pt]{article}
+
+\usepackage[a4paper, top=1in, bottom=1in, left=1.5in, right=1.5in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath, amssymb}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small, labelfont=bf}
+\usepackage{titlesec}
+\titleformat*{\section}{\large\bfseries}
+\titleformat*{\subsection}{\normalsize\bfseries}
+\setlength{\parskip}{2pt}
+
+% ====== TODO: fill in before submission ======
+\newcommand{\githuburl}{https://github.com/YOUR_USERNAME/act-calvin-generalization}
+\newcommand{\weighturl}{https://pan.baidu.com/s/XXXXXXXX (提取码: XXXX)}
+\newcommand{\swanlaburl}{https://swanlab.cn/@YOUR_USERNAME/act-calvin-generalization}
+% =============================================
+
+\title{\textbf{Cross-Environment Generalization of Action Chunking\\
+with Transformers (ACT) on the CALVIN Benchmark}}
+\author{%
+  Yi Shihong\\
+  \texttt{Aelfric\_Gambleadn@chef.net}\\[4pt]
+  \small Code: \url{\githuburl}\quad
+  \small Weights: \weighturl\\
+  \small SwanLab: \url{\swanlaburl}
+}
+\date{June 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We study the cross-environment generalization of the lightweight imitation
+learning algorithm \textbf{ACT} (Action Chunking with Transformers) on the
+CALVIN benchmark. Using the LeRobot implementation of ACT, we train (i) a base
+visuomotor policy on demonstrations from environment~A only, and (ii) a joint
+policy on the mixture of environments A, B and C with identical architecture
+and hyperparameters, then evaluate both \emph{zero-shot} on the entirely
+unseen environment~D. The joint A+B+C policy converges to a comparable
+in-domain action L1 loss while reducing the zero-shot action error on
+environment D by \textbf{[TODO]\%} relative to the A-only policy. We further
+analyze how ACT's action chunking mechanism behaves under visual distribution
+shift, finding that \textbf{[TODO: summary of drift/ensembling findings]}.
+\end{abstract}
+
+\section{Background}
+Learning visuomotor policies that transfer across environments is a central
+challenge of embodied AI: policies trained with behavior cloning tend to
+latch onto environment-specific visual statistics (textures, colors, layout)
+and degrade sharply under distribution shift. ACT~\cite{zhao2023act} is a
+lightweight CVAE-based transformer policy that predicts \emph{chunks} of
+$K$ future actions from the current observation instead of a single action.
+Chunking shortens the effective decision horizon, mitigates compounding
+errors, and — because one prediction commits the robot to a short open-loop
+trajectory — changes how the policy reacts to out-of-distribution
+observations. This project quantifies that behavior on
+CALVIN~\cite{mees2022calvin}, a long-horizon language-conditioned
+manipulation benchmark with four tabletop environments (A--D) that share the
+same robot and task set but differ in desk texture, colors and the spatial
+arrangement of the slider, drawer, switch and LED.
+
+\section{Dataset}
+We use the CALVIN \texttt{task\_ABC\_D} demonstrations converted to LeRobot
+v2.1 format and split by scene (Table~\ref{tab:dataset}). Each frame provides
+a $200{\times}200$ static RGB camera, an $84{\times}84$ wrist RGB camera, a
+15-D proprioceptive state and a 7-D relative end-effector action
+$(\Delta x, \Delta y, \Delta z, \Delta\mathrm{roll}, \Delta\mathrm{pitch},
+\Delta\mathrm{yaw}, g)$ at 10\,fps, where $g\in\{-1,1\}$ is the gripper
+command. The 389 task instructions are shared across scenes; episodes are
+short ($60.0\pm9.8$ frames $\approx$ 6\,s). Scene D is \emph{never} used for
+training and serves as the zero-shot test environment.
+
+\begin{table}[h]
+\centering\small
+\caption{CALVIN splits used in this project.}
+\label{tab:dataset}
+\begin{tabular}{lcccc}
+\toprule
+Split & Scene & \#Episodes & \#Frames & Ep.\ length (frames) \\
+\midrule
+splitA & A & 6{,}089 & 366{,}693 & $60.2\pm9.7$ \\
+splitB & B & 6{,}115 & 367{,}096 & $60.0\pm9.8$ \\
+splitC & C & 5{,}666 & 337{,}954 & $59.6\pm10.1$ \\
+splitD & D (zero-shot) & 5{,}124 & 308{,}918 & $60.3\pm9.6$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{../assets/dataset_stats/scene_samples.png}
+\caption{Static (top) and wrist (bottom) camera views of scenes A--D. The
+robot, task set and action space are shared, but desk texture, colors and
+object layout differ — a pure \emph{visual} distribution shift.}
+\label{fig:scenes}
+\end{figure}
+
+\section{Method}
+\textbf{ACT in brief.} ACT is a conditional VAE. At training time a
+transformer \emph{style encoder} compresses the ground-truth action chunk
+$a_{t:t+K}$ and proprioception into a latent $z\in\mathbb{R}^{32}$; a
+ResNet-18 backbone (shared across the two cameras, ImageNet-pretrained)
+encodes the images into feature tokens; and a transformer encoder--decoder
+reconstructs the chunk from $(\text{image tokens}, \text{state}, z)$. The
+loss is $\mathcal{L} = \mathcal{L}_{\mathrm{L1}}(\hat a, a) + \beta\,
+D_{\mathrm{KL}}(q(z)\,\|\,\mathcal{N}(0,I))$ with $\beta=10$; padded chunk
+positions past the episode end are masked. At inference $z=0$ and the policy
+emits $K$ actions per prediction, optionally blended across overlapping
+chunks by exponentially-weighted \emph{temporal ensembling}.
+
+\textbf{Adaptation to CALVIN.} Both camera streams are bilinearly resized to
+$224{\times}224$ and normalized with ImageNet statistics (consistent with the
+pretrained backbone and identical across environments, avoiding
+per-environment normalization leakage). State and action statistics are
+aggregated from the \emph{training} scenes only. Because CALVIN runs at
+10\,fps with $\sim$60-frame episodes, we use chunk size $K{=}20$ (2\,s)
+rather than LeRobot's default 100, which was tuned for 50\,Hz ALOHA.
+Following the assignment, the architecture and \emph{all} hyperparameters
+(Table~\ref{tab:hparams}) are kept identical between the two experiments;
+only the training data changes.
+
+\begin{table}[h]
+\centering\small
+\caption{Experimental settings (identical for both runs).}
+\label{tab:hparams}
+\begin{tabular}{ll}
+\toprule
+Network architecture & ACT (CVAE): ResNet-18 backbone $\times$ 2 cameras, \\
+ & transformer 4 enc.\ / 1 dec.\ layers, $d_\mathrm{model}{=}512$, 8 heads, FFN 3200, \\
+ & VAE encoder 4 layers, latent dim 32 \\
+Parameters & $\approx$ [TODO] M \\
+Inputs & static $224^2$ + wrist $224^2$ (resized) + 15-D state \\
+Output & chunk of $K{=}20$ actions $\times$ 7-D \\
+Loss function & L1 + $10\times$ KL (padded steps masked) \\
+Optimizer & AdamW, lr $10^{-5}$ (backbone $10^{-5}$), weight decay $10^{-4}$ \\
+Batch size / steps & 64 / 100{,}000 ($\approx$ [TODO] epochs on split A) \\
+Precision & bf16 autocast, grad clip 10 \\
+Validation & 200 held-out episodes per training scene + 200 of scene D \\
+Seed & 1000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Experiments}
+
+\subsection{Training convergence: A-only vs.\ A+B+C}
+% TODO: insert SwanLab-exported curves: train/l1_loss, val_in_domain/l1_loss,
+% val_D_zeroshot/l1_loss for both runs.
+\begin{figure}[h]
+\centering
+% \includegraphics[width=.49\linewidth]{../assets/curves/train_l1.png}
+% \includegraphics[width=.49\linewidth]{../assets/curves/val_l1.png}
+\fbox{\parbox{.9\linewidth}{\centering [TODO: SwanLab loss curves — training
+action L1 and validation L1 (in-domain and zero-shot D) for act\_A vs.\
+act\_ABC]}}
+\caption{Convergence comparison. [TODO: describe — e.g. the joint model
+trains on 3$\times$ the data with the same capacity and step budget, hence
+slightly higher training L1 but matching/lower validation L1 and a clearly
+lower zero-shot L1 on scene D throughout training.]}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Zero-shot evaluation on environment D}
+Installing the legacy CALVIN simulator stack is outside the scope of this
+assignment, so — as the assignment allows (``成功率或动作误差'') — we
+evaluate \emph{offline action error} against the ground-truth demonstrations
+of scene D (500 episodes), which neither model ever saw. We report the L1 of
+the first action of each predicted chunk (closed-loop proxy), the L1 over the
+whole chunk, the L1 after simulated temporal ensembling, and the
+open/close sign accuracy of the gripper.
+
+\begin{table}[h]
+\centering\small
+\caption{Zero-shot action error on scene D and in-domain reference on
+held-out scene-A episodes. [TODO: fill from \texttt{plot\_eval.py} output]}
+\label{tab:results}
+\begin{tabular}{llcccc}
+\toprule
+Model & Eval scene & First-step L1 $\downarrow$ & Chunk L1 $\downarrow$ &
+Ensemble L1 $\downarrow$ & Gripper acc.\ $\uparrow$ \\
+\midrule
+ACT (A only) & A (in-domain val) & [TODO] & [TODO] & [TODO] & [TODO] \\
+ACT (A only) & D (zero-shot)     & [TODO] & [TODO] & [TODO] & [TODO] \\
+ACT (A+B+C) & A (in-domain val)  & [TODO] & [TODO] & [TODO] & [TODO] \\
+ACT (A+B+C) & D (zero-shot)      & [TODO] & [TODO] & [TODO] & [TODO] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Action chunking under visual distribution shift}
+\begin{figure}[h]
+\centering
+% \includegraphics[width=.55\linewidth]{../assets/eval/openloop_drift.png}
+% \includegraphics[width=.42\linewidth]{../assets/eval/per_dim_l1_D.png}
+\fbox{\parbox{.9\linewidth}{\centering [TODO: open-loop L1 vs.\ chunk offset
+$k$, four curves; per-dimension L1 bars on scene D]}}
+\caption{Left: open-loop action error as a function of the position $k$
+inside the predicted chunk. Right: per-dimension first-step error on scene D.}
+\label{fig:drift}
+\end{figure}
+
+\textbf{Analysis: why chunking helps (and where it does not).}
+% TODO: rewrite with actual numbers; expected storyline:
+(1) \emph{Chunking smooths the effect of OOD observations.} A chunked policy
+queries the (shifted) visual input only once every $K$ steps; the intra-chunk
+trajectory is generated open-loop from a single latent plan. Under visual
+shift, single-step errors are dominated by mis-localization of task-relevant
+objects, while the \emph{relative} motion profile inside a chunk remains
+close to the demonstrated dynamics — visible as a flatter error-vs-offset
+curve on scene D than the in-domain curve, i.e.\ the penalty of the shift is
+mostly a constant offset rather than compounding drift.
+(2) \emph{Temporal ensembling acts as a test-time filter}, averaging
+predictions made under different (equally shifted) observations and reducing
+the variance component of the zero-shot error by [TODO]\%.
+(3) \emph{Multi-environment training mainly removes the bias component}: the
+A-only model systematically mis-reads scene-D layout (e.g.\ slider/drawer
+positions are swapped relative to A), which chunking alone cannot fix; the
+A+B+C model has learned scene-invariant visual features, cutting the
+first-step L1 by [TODO]\% and the gripper sign errors by [TODO]\%.
+(4) \emph{Limitation}: ACT is not language-conditioned, so on a 389-task
+dataset the policy regresses toward scene-conditioned average behavior; the
+absolute L1 is therefore bounded away from zero for both models, and the
+comparison between models is the meaningful quantity.
+
+\section{Conclusion}
+[TODO: 2--3 sentences once numbers are in: multi-environment training
+improves zero-shot generalization markedly; action chunking provides
+robustness to visual shift by committing to short open-loop plans and
+ensembling across them; remaining gap calls for language conditioning /
+stronger visual pretraining.]
+
+\begin{thebibliography}{9}
+\bibitem{zhao2023act}
+T.~Zhao, V.~Kumar, S.~Levine, C.~Finn.
+\newblock Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware.
+\newblock \emph{RSS}, 2023.
+
+\bibitem{mees2022calvin}
+O.~Mees, L.~Hermann, E.~Rosete-Beas, W.~Burgard.
+\newblock CALVIN: A Benchmark for Language-Conditioned Policy Learning for
+Long-Horizon Robot Manipulation Tasks.
+\newblock \emph{IEEE RA-L}, 2022.
+
+\bibitem{cadene2024lerobot}
+R.~Cadene et al.
+\newblock LeRobot: State-of-the-art Machine Learning for Real-World Robotics
+in PyTorch.
+\newblock \url{https://github.com/huggingface/lerobot}, 2024.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,5 @@
+# lerobot 0.3.3 is the last release supporting the LeRobotDataset v2.1 format
+# used by the provided CALVIN splits (0.4+ switched to the v3.0 file layout).
+lerobot==0.3.3
+swanlab
+matplotlib

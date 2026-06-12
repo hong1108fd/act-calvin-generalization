@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+outputs/
+!outputs/eval/
+outputs/eval/*.json
+swanlog/
+*.safetensors
+*.pt
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+report/*.fdb_latexmk
+report/*.fls
+report/*.synctex.gz
+.DS_Store
